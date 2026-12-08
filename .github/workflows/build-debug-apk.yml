@@ -28,6 +28,9 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # paket 'tools' (bawaan action) sudah tidak ada di sdkmanager baru, jadi diganti manual
+          packages: "platform-tools platforms;android-33"
 
       - name: Set up Gradle (cache)
         uses: gradle/actions/setup-gradle@v4
