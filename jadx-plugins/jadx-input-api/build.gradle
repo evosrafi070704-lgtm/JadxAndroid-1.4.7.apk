@@ -1,0 +1,2 @@
+apply from: "$gradle.ext.jadxRoot/common.gradle"
+

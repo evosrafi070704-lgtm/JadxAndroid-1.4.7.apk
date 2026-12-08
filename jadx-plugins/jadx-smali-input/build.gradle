@@ -1,0 +1,9 @@
+apply from: "$gradle.ext.jadxRoot/common.gradle"
+
+dependencies {
+	api(project(":jadx-core"))
+
+	implementation(project(":jadx-plugins:jadx-dex-input"))
+
+	implementation('org.smali:smali:2.5.2')
+}

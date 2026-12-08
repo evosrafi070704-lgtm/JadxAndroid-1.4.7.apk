@@ -1,0 +1,11 @@
+apply from: "$gradle.ext.jadxRoot/common.gradle"
+
+dependencies {
+	api(project(":jadx-core"))
+
+	// TODO: finish own smali printer
+	implementation 'org.smali:baksmali:2.5.2'
+
+	// compile smali files in tests
+	testImplementation('org.smali:smali:2.5.2')
+}
