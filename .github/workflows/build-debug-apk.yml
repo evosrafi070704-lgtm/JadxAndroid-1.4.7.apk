@@ -9,6 +9,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write   # perlu untuk membuat/mengisi Release
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -358,3 +360,17 @@ jobs:
           path: JadxAndroid-1.4.7-debug.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Upload APK ke Release (format .apk langsung)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          TAG="jadx"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --title "JadxAndroid 1.4.7 (debug)" \
+              --notes "APK debug dibangun otomatis oleh GitHub Actions." \
+              --target "$GITHUB_SHA"
+          fi
+          gh release upload "$TAG" JadxAndroid-1.4.7-debug.apk --clobber
