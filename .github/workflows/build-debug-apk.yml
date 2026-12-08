@@ -1,0 +1,357 @@
+name: Build Debug APK
+
+on:
+  workflow_dispatch:   # tombol "Run workflow" manual
+  push:
+    paths:
+      - ".github/workflows/build-debug-apk.yml"   # otomatis jalan saat file ini di-commit
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cek source sudah diekstrak
+        run: |
+          if [ ! -f gradlew ] || [ ! -f settings.gradle ]; then
+            echo "::error::gradlew / settings.gradle tidak ada. Jalankan workflow 'Extract Zip' dulu."
+            exit 1
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle (cache)
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Buat modul app (aplikasi pembungkus jadx-core)
+        run: |
+          set -e
+          mkdir -p app/src/main/java/io/jadx/androidapp
+
+          cat > app/build.gradle <<'EOF'
+          apply plugin: 'com.android.application'
+
+          android {
+              namespace 'io.jadx.androidapp'
+              compileSdkVersion 33
+
+              defaultConfig {
+                  applicationId 'io.jadx.androidapp'
+                  minSdkVersion 21
+                  targetSdkVersion 33
+                  versionCode 1
+                  versionName '1.4.7'
+              }
+
+              compileOptions {
+                  coreLibraryDesugaringEnabled true
+                  sourceCompatibility JavaVersion.VERSION_1_8
+                  targetCompatibility JavaVersion.VERSION_1_8
+              }
+
+              packagingOptions {
+                  resources {
+                      excludes += [
+                          'META-INF/DEPENDENCIES',
+                          'META-INF/LICENSE',
+                          'META-INF/LICENSE.txt',
+                          'META-INF/NOTICE',
+                          'META-INF/NOTICE.txt',
+                          'META-INF/INDEX.LIST'
+                      ]
+                  }
+              }
+          }
+
+          dependencies {
+              coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.0.3'
+              implementation project(':jadx-core')
+              implementation project(':jadx-plugins:jadx-dex-input')
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application
+                  android:allowBackup="false"
+                  android:icon="@android:drawable/sym_def_app_icon"
+                  android:label="Jadx Android"
+                  android:largeHeap="true"
+                  android:theme="@android:style/Theme.DeviceDefault.Light.DarkActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:configChanges="orientation|screenSize|keyboardHidden"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/io/jadx/androidapp/MainActivity.java <<'EOF'
+          package io.jadx.androidapp;
+
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.database.Cursor;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.provider.OpenableColumns;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
+          import android.widget.ScrollView;
+          import android.widget.TextView;
+
+          import java.io.File;
+          import java.io.FileInputStream;
+          import java.io.FileOutputStream;
+          import java.io.InputStream;
+          import java.io.OutputStream;
+          import java.util.zip.ZipEntry;
+          import java.util.zip.ZipOutputStream;
+
+          import jadx.api.JadxArgs;
+          import jadx.api.JadxDecompiler;
+
+          public class MainActivity extends Activity {
+              private static final int REQ_PICK = 1;
+              private static final int REQ_SAVE = 2;
+
+              private final Handler ui = new Handler(Looper.getMainLooper());
+              private TextView status;
+              private Button pickBtn;
+              private Button saveBtn;
+              private volatile File outDir;
+              private volatile String baseName = "jadx-output";
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  int pad = (int) (16 * getResources().getDisplayMetrics().density);
+
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setPadding(pad, pad, pad, pad);
+
+                  pickBtn = new Button(this);
+                  pickBtn.setText("Pilih APK / DEX / ZIP");
+                  pickBtn.setOnClickListener(v -> pickFile());
+                  root.addView(pickBtn);
+
+                  saveBtn = new Button(this);
+                  saveBtn.setText("Simpan hasil sebagai ZIP");
+                  saveBtn.setEnabled(false);
+                  saveBtn.setOnClickListener(v -> chooseZipTarget());
+                  root.addView(saveBtn);
+
+                  status = new TextView(this);
+                  status.setTextIsSelectable(true);
+                  status.setText("Pilih file APK untuk di-decompile.");
+
+                  ScrollView scroll = new ScrollView(this);
+                  scroll.addView(status);
+                  root.addView(scroll, new LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+                  setContentView(root);
+              }
+
+              private void pickFile() {
+                  Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                  i.addCategory(Intent.CATEGORY_OPENABLE);
+                  i.setType("*/*");
+                  startActivityForResult(i, REQ_PICK);
+              }
+
+              private void chooseZipTarget() {
+                  Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                  i.addCategory(Intent.CATEGORY_OPENABLE);
+                  i.setType("application/zip");
+                  i.putExtra(Intent.EXTRA_TITLE, baseName + "-jadx.zip");
+                  startActivityForResult(i, REQ_SAVE);
+              }
+
+              @Override
+              protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+                  super.onActivityResult(requestCode, resultCode, data);
+                  if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+                      return;
+                  }
+                  if (requestCode == REQ_PICK) {
+                      decompile(data.getData());
+                  } else if (requestCode == REQ_SAVE) {
+                      saveZip(data.getData());
+                  }
+              }
+
+              private void decompile(final Uri uri) {
+                  outDir = null;
+                  setBusy(true);
+                  log("Menyalin file...");
+                  new Thread(null, () -> {
+                      try {
+                          String name = displayName(uri);
+                          File input = new File(getCacheDir(), name);
+                          try (InputStream is = getContentResolver().openInputStream(uri);
+                               OutputStream os = new FileOutputStream(input)) {
+                              copy(is, os);
+                          }
+                          int dot = name.lastIndexOf('.');
+                          baseName = dot > 0 ? name.substring(0, dot) : name;
+
+                          File base = getExternalFilesDir(null);
+                          if (base == null) {
+                              base = getFilesDir();
+                          }
+                          File out = new File(base, "jadx-out/" + baseName);
+                          deleteRec(out);
+                          out.mkdirs();
+
+                          log("Decompile " + name + " (bisa beberapa menit)...");
+                          JadxArgs args = new JadxArgs();
+                          args.setInputFile(input);
+                          args.setOutDir(out);
+                          args.setThreadsCount(2);
+                          args.setShowInconsistentCode(true);
+
+                          int errors = 0;
+                          try (JadxDecompiler jadx = new JadxDecompiler(args)) {
+                              jadx.load();
+                              jadx.save();
+                              errors = jadx.getErrorsCount();
+                          }
+                          outDir = out;
+                          log("Selesai. Jumlah error decompile: " + errors
+                                  + "\nHasil ada di:\n" + out.getAbsolutePath());
+                      } catch (Throwable e) {
+                          log("GAGAL: " + e);
+                      } finally {
+                          ui.post(() -> setBusy(false));
+                      }
+                  }, "jadx-worker", 64L * 1024 * 1024).start();
+              }
+
+              private void saveZip(final Uri uri) {
+                  final File dir = outDir;
+                  if (dir == null) {
+                      return;
+                  }
+                  setBusy(true);
+                  log("Membuat ZIP...");
+                  new Thread(() -> {
+                      try (OutputStream os = getContentResolver().openOutputStream(uri);
+                           ZipOutputStream zos = new ZipOutputStream(os)) {
+                          zipRec(dir, dir.getAbsolutePath().length() + 1, zos);
+                          log("ZIP tersimpan.");
+                      } catch (Throwable e) {
+                          log("GAGAL simpan ZIP: " + e);
+                      } finally {
+                          ui.post(() -> setBusy(false));
+                      }
+                  }).start();
+              }
+
+              private void setBusy(boolean busy) {
+                  pickBtn.setEnabled(!busy);
+                  saveBtn.setEnabled(!busy && outDir != null);
+              }
+
+              private void log(final String msg) {
+                  ui.post(() -> status.append("\n" + msg));
+              }
+
+              private String displayName(Uri uri) {
+                  String name = null;
+                  try (Cursor c = getContentResolver().query(uri, null, null, null, null)) {
+                      if (c != null && c.moveToFirst()) {
+                          int idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                          if (idx >= 0) {
+                              name = c.getString(idx);
+                          }
+                      }
+                  } catch (Exception ignored) {
+                      // pakai nama default
+                  }
+                  if (name == null || name.isEmpty()) {
+                      name = "input.apk";
+                  }
+                  name = name.replaceAll("[^A-Za-z0-9._-]", "_");
+                  if (!name.contains(".")) {
+                      name = name + ".apk";
+                  }
+                  return name;
+              }
+
+              private static void copy(InputStream in, OutputStream out) throws Exception {
+                  byte[] buf = new byte[64 * 1024];
+                  int n;
+                  while ((n = in.read(buf)) > 0) {
+                      out.write(buf, 0, n);
+                  }
+              }
+
+              private static void deleteRec(File f) {
+                  File[] kids = f.listFiles();
+                  if (kids != null) {
+                      for (File k : kids) {
+                          deleteRec(k);
+                      }
+                  }
+                  f.delete();
+              }
+
+              private static void zipRec(File f, int prefix, ZipOutputStream zos) throws Exception {
+                  File[] kids = f.listFiles();
+                  if (kids == null) {
+                      return;
+                  }
+                  for (File k : kids) {
+                      if (k.isDirectory()) {
+                          zipRec(k, prefix, zos);
+                      } else {
+                          zos.putNextEntry(new ZipEntry(k.getAbsolutePath().substring(prefix)));
+                          try (InputStream is = new FileInputStream(k)) {
+                              copy(is, zos);
+                          }
+                          zos.closeEntry();
+                      }
+                  }
+              }
+          }
+          EOF
+
+          # daftarkan modul app ke settings.gradle (sekali saja)
+          grep -q 'include(":app")' settings.gradle || printf '\ninclude(":app")\n' >> settings.gradle
+
+      - name: Build debug APK
+        env:
+          TERM: dumb
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Ganti nama APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk JadxAndroid-1.4.7-debug.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: JadxAndroid-1.4.7-debug
+          path: JadxAndroid-1.4.7-debug.apk
+          if-no-files-found: error
+          retention-days: 30
