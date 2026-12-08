@@ -33,7 +33,7 @@ Workflow ada di `.github/workflows/build-aar.yml`.
 
 ## Build lokal
 
-Butuh JDK 11 dan Android SDK (compileSdk 33).
+Butuh JDK 17 dan Android SDK (compileSdk 33).
 
 ```bash
 ./gradlew assembleRelease
@@ -44,7 +44,7 @@ File AAR ada di `<modul>/build/outputs/aar/`, misalnya `jadx-core/build/outputs/
 ## Persyaratan
 
 - Android minSdk 21
-- JDK 11 untuk build
+- JDK 17 untuk build
 
 ## Kredit
 
